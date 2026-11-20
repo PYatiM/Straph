@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
+from services.detector.reorder_window import DEFAULT_REORDER_WINDOW_MS
 from services.detector.store import InstanceRecord
 from services.detector.tables import ModelTables
+
+log = logging.getLogger("straph.detector.classifier")
 
 UUID_OR_ID_SEGMENT = re.compile(r"^[0-9a-fA-F\-]{4,}$|^[0-9]+$")
 CROSS_OBJECT_ROLES = {"support", "warehouse", "carrier", "payment-gateway", "admin"}
@@ -130,10 +135,99 @@ def _handle_violation_taint(
     return result
 
 
+def _parse_event_ts(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp string into a UTC-aware datetime."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            dt = datetime.fromisoformat(value)
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
+def _was_legal_in_past_history(
+    instance: InstanceRecord,
+    tables: ModelTables,
+    op_template: str,
+    norm_path: str,
+) -> bool:
+    """Return True if op_template was legal from an earlier state in instance.history."""
+    if not instance.history:
+        return False
+
+    valid_sources = tables.source_states.get(op_template, set()) | tables.source_states.get(
+        norm_path, set()
+    )
+    if not valid_sources:
+        return False
+
+    state = tables.initial_state
+    past_states: set[str] = {state}
+
+    for entry in instance.history:
+        status = int(entry.get("status", 200))
+        if not (200 <= status < 300):
+            continue
+
+        raw_op = entry.get("operation")
+        if isinstance(raw_op, dict):
+            h_method = str(raw_op.get("method", "")).upper()
+            h_path = str(raw_op.get("path_template", ""))
+            h_op = normalize_op_template(h_method, h_path)
+            h_norm = normalize_path(h_path)
+        else:
+            h_op = str(raw_op or "")
+            h_norm = normalize_path(h_op.split(" ", 1)[-1] if " " in h_op else h_op)
+
+        next_state = tables.target_states.get((state, h_op)) or tables.target_states.get(
+            (state, h_norm)
+        )
+        if next_state is None:
+            for (_from_st, op_key), to_st in tables.target_states.items():
+                if op_key in (h_op, h_norm):
+                    next_state = to_st
+                    break
+
+        if next_state is not None:
+            state = next_state
+            past_states.add(state)
+
+    # Exclude current_state (already checked by legal advance) to inspect earlier states
+    earlier_states = past_states - {instance.current_state}
+    return any(s in valid_sources for s in earlier_states)
+
+
+def _is_late_arrival(
+    event: dict[str, Any],
+    current_time: datetime | None,
+    reorder_window_ms: int,
+) -> bool:
+    """Return True if event arrival delay exceeds reorder_window_ms."""
+    completed_ts = _parse_event_ts(event.get("ts_completed"))
+    if completed_ts is None:
+        return False
+
+    ref_time = (
+        _parse_event_ts(current_time)
+        if current_time is not None
+        else _parse_event_ts(event.get("ts_received"))
+    )
+    if ref_time is None:
+        return False
+
+    delay_ms = (ref_time - completed_ts).total_seconds() * 1000.0
+    return delay_ms > reorder_window_ms
+
+
 def classify(
     instance: InstanceRecord,
     event: dict[str, Any],
     tables: ModelTables,
+    current_time: datetime | None = None,
+    reorder_window_ms: int = DEFAULT_REORDER_WINDOW_MS,
 ) -> ClassificationResult | None:
     """Classify an event against reference model tables. Returns None if benign."""
     op_obj = event.get("operation", {})
@@ -299,7 +393,23 @@ def classify(
             instance, tables, op_template, norm_path, status_code, ts, res
         )
 
-    # 6. Rule R3: OUT_OF_ORDER (no source state reachable ahead)
+    # 6. Late-arrival check before Rule R3 (OUT_OF_ORDER)
+    if _is_late_arrival(event, current_time, reorder_window_ms) and _was_legal_in_past_history(
+        instance, tables, op_template, norm_path
+    ):
+        flags = event.setdefault("flags", {})
+        if isinstance(flags, dict):
+            flags["late"] = True
+        log.warning(
+            "Benign late arrival suppressed for %s:%s op=%s (delayed beyond %dms)",
+            instance.resource_type,
+            instance.resource_id,
+            op_template,
+            reorder_window_ms,
+        )
+        return None
+
+    # 7. Rule R3: OUT_OF_ORDER (no source state reachable ahead)
     res = ClassificationResult(
         is_violation=True,
         label="OUT_OF_ORDER",
