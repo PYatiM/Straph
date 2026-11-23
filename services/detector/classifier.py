@@ -8,6 +8,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from services.detector.auth_matrix import (
+    DEFAULT_AUTH_MATRIX,
+    CrossObjectPermissionMatrix,
+)
 from services.detector.reorder_window import DEFAULT_REORDER_WINDOW_MS
 from services.detector.store import InstanceRecord
 from services.detector.tables import ModelTables
@@ -228,6 +232,7 @@ def classify(
     tables: ModelTables,
     current_time: datetime | None = None,
     reorder_window_ms: int = DEFAULT_REORDER_WINDOW_MS,
+    auth_matrix: CrossObjectPermissionMatrix | None = None,
 ) -> ClassificationResult | None:
     """Classify an event against reference model tables. Returns None if benign."""
     op_obj = event.get("operation", {})
@@ -291,10 +296,14 @@ def classify(
 
     # 2. Rule R0: IDENTITY_MISMATCH (Evaluated BEFORE legality checks)
     # Check 1: Caller is not instance owner and lacks cross-object role permission
+    matrix = auth_matrix or DEFAULT_AUTH_MATRIX
+    has_cross_perm = matrix.has_cross_object_permission(caller_role, full_op) or (
+        matrix.has_cross_object_permission(caller_role, norm_path)
+    )
     if (
         instance.owner_subject not in ("anonymous", "", None)
         and caller_sub != instance.owner_subject
-        and caller_role not in CROSS_OBJECT_ROLES
+        and not has_cross_perm
     ):
         step_label, missing_ops, exp_path = _compute_secondary_step(
             instance, tables, op_template, norm_path
