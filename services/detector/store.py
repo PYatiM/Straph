@@ -27,7 +27,11 @@ class InstanceRecord:
         return f"{self.resource_type}:{self.resource_id}"
 
 
-class InMemoryInstanceStore:
+class InstanceStore:
+    """Base class for business object instance state stores."""
+
+
+class InMemoryInstanceStore(InstanceStore):
     """Thread-safe in-memory store for instance records."""
 
     def __init__(self) -> None:
