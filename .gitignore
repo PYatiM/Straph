@@ -11,3 +11,25 @@ dist/
 .ruff_cache/
 *.log
 data/raw/
+help.md
+papers/
+
+# Non-technical media, documents, presentations, and slide/review scripts
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.pdf
+*.ppt
+*.pptx
+*.docx
+scripts/decentrafin_images/
+scripts/slide_images/
+scripts/audit_*.py
+scripts/build_exact_decentrafin_format.py
+scripts/build_organized_presentation.py
+scripts/build_presentation_pptx.py
+scripts/build_review_notes_pdf.py
+scripts/rebuild_*.py
+

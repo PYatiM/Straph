@@ -15,6 +15,12 @@ class HealthResponse(BaseModel):
     service: str
 
 
+@router.get("/", response_model=HealthResponse, include_in_schema=False)
+def root() -> HealthResponse:
+    """Root landing route for browser visits."""
+    return HealthResponse(status="healthy", service=SERVICE_NAME)
+
+
 @router.get("/health", response_model=HealthResponse, include_in_schema=False)
 def health() -> HealthResponse:
     """Report that the app is up. Left out of the OpenAPI spec: it is not business API."""

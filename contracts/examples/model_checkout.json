@@ -160,6 +160,9 @@
         "warehouse"
       ],
       "single_use": false,
+      "conflicts": [
+        "POST /orders/{id}/cancel"
+      ],
       "provenance": "spec",
       "support_count": 0,
       "review_status": "confirmed"
@@ -219,6 +222,9 @@
         "support"
       ],
       "single_use": false,
+      "conflicts": [
+        "POST /orders/{id}/fulfill"
+      ],
       "provenance": "spec",
       "support_count": 0,
       "review_status": "confirmed"

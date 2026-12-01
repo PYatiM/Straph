@@ -154,3 +154,15 @@ def test_example_model_invariants() -> None:
         key = (t["operation"]["method"], t["operation"]["path_template"])
         targets.setdefault(key, set()).add(t["to_state"])
     assert all(len(v) == 1 for v in targets.values())
+
+
+def test_conflicts_array_validation() -> None:
+    assert errors(with_transition(conflicts=["POST /orders/{id}/cancel"])) == []
+    model_without_conflicts = copy.deepcopy(MODEL)
+    for t in model_without_conflicts["transitions"]:
+        t.pop("conflicts", None)
+    assert errors(model_without_conflicts) == []
+    assert errors(with_transition(conflicts="POST /orders/{id}/cancel"))
+    assert errors(with_transition(conflicts=[""]))
+    assert errors(with_transition(conflicts=[123]))
+    assert errors(with_transition(conflicts=["POST /a", "POST /a"]))

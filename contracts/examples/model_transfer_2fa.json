@@ -1,0 +1,133 @@
+{
+  "model_version": "a1b2c3d4e5@2026-10-13T09:00:00Z",
+  "resource_type": "Transfer",
+  "initial_state": "TRANSFER_INIT",
+  "states": [
+    {
+      "state_id": "TRANSFER_INIT",
+      "terminal": false,
+      "description": "Transfer request initialized"
+    },
+    {
+      "state_id": "AUTH_PENDING",
+      "terminal": false,
+      "description": "Transfer awaiting second-factor authentication"
+    },
+    {
+      "state_id": "OTP_SENT",
+      "terminal": false,
+      "description": "One-time passcode dispatched to user"
+    },
+    {
+      "state_id": "VERIFIED",
+      "terminal": false,
+      "description": "2FA OTP verified, ready for execution"
+    },
+    {
+      "state_id": "EXECUTED",
+      "terminal": true,
+      "description": "Bank transfer executed (single-use terminal state)"
+    },
+    {
+      "state_id": "REJECTED",
+      "terminal": true,
+      "description": "Transfer cancelled or rejected"
+    }
+  ],
+  "transitions": [
+    {
+      "transition_id": "TR_T1",
+      "operation": {
+        "method": "POST",
+        "path_template": "/transfers"
+      },
+      "from_states": [
+        "TRANSFER_INIT"
+      ],
+      "to_state": "AUTH_PENDING",
+      "allowed_roles": [
+        "customer"
+      ],
+      "single_use": false,
+      "provenance": "spec",
+      "support_count": 0,
+      "review_status": "confirmed"
+    },
+    {
+      "transition_id": "TR_T2",
+      "operation": {
+        "method": "POST",
+        "path_template": "/transfers/{id}/otp/request"
+      },
+      "from_states": [
+        "AUTH_PENDING"
+      ],
+      "to_state": "OTP_SENT",
+      "allowed_roles": [
+        "customer"
+      ],
+      "single_use": false,
+      "provenance": "spec",
+      "support_count": 0,
+      "review_status": "confirmed"
+    },
+    {
+      "transition_id": "TR_T3",
+      "operation": {
+        "method": "POST",
+        "path_template": "/transfers/{id}/otp/verify"
+      },
+      "from_states": [
+        "OTP_SENT"
+      ],
+      "to_state": "VERIFIED",
+      "allowed_roles": [
+        "customer"
+      ],
+      "single_use": true,
+      "provenance": "spec",
+      "support_count": 0,
+      "review_status": "confirmed"
+    },
+    {
+      "transition_id": "TR_T4",
+      "operation": {
+        "method": "POST",
+        "path_template": "/transfers/{id}/confirm"
+      },
+      "from_states": [
+        "VERIFIED"
+      ],
+      "to_state": "EXECUTED",
+      "allowed_roles": [
+        "customer"
+      ],
+      "single_use": true,
+      "provenance": "spec",
+      "support_count": 0,
+      "review_status": "confirmed"
+    },
+    {
+      "transition_id": "TR_T5",
+      "operation": {
+        "method": "POST",
+        "path_template": "/transfers/{id}/cancel"
+      },
+      "from_states": [
+        "TRANSFER_INIT",
+        "AUTH_PENDING",
+        "OTP_SENT",
+        "VERIFIED"
+      ],
+      "to_state": "REJECTED",
+      "allowed_roles": [
+        "customer",
+        "support"
+      ],
+      "single_use": true,
+      "provenance": "spec",
+      "support_count": 0,
+      "review_status": "confirmed"
+    }
+  ]
+}

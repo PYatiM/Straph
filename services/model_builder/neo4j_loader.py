@@ -64,6 +64,13 @@ MATCH (s2:State {id: link.to_state})
 MERGE (s1)-[r:NEXT {operation: link.operation}]->(s2)
 """
 
+LOAD_CONFLICTS_QUERY = """
+UNWIND $conflicts AS link
+MATCH (t1:Transition {id: link.from_id})
+MATCH (t2:Transition {id: link.to_id})
+MERGE (t1)-[:CONFLICTS_WITH]->(t2)
+"""
+
 
 class CypherSession(Protocol):
     """Protocol representing a Neo4j session capable of executing Cypher queries."""
@@ -201,6 +208,18 @@ class InMemoryGraphSession:
                     "from_state": item["from_state"],
                     "to_state": item["to_state"],
                     "operation": item["operation"],
+                }
+                if rel not in self.driver.relationships:
+                    self.driver.relationships.append(rel)
+            return InMemoryResult([])
+
+        if "UNWIND $conflicts AS link" in q:
+            conf_list = params.get("conflicts", [])
+            for item in conf_list:
+                rel = {
+                    "type": "CONFLICTS_WITH",
+                    "from_id": item["from_id"],
+                    "to_id": item["to_id"],
                 }
                 if rel not in self.driver.relationships:
                     self.driver.relationships.append(rel)
@@ -351,6 +370,25 @@ class Neo4jModelLoader:
         session.run(LOAD_OUTGOING_QUERY, {"outgoing": outgoing_params})
         session.run(LOAD_TARGET_QUERY, {"targets": target_params})
         session.run(LOAD_NEXT_QUERY, {"nexts": next_params})
+
+        # Build operation/id -> transition_id mapping for conflict edges
+        op_to_tid: dict[str, str] = {}
+        for t in raw_transitions:
+            t_id = t["transition_id"]
+            op = t["operation"]
+            op_str = f"{op['method']} {op['path_template']}"
+            op_to_tid[op_str] = t_id
+            op_to_tid[t_id] = t_id
+
+        conflicts_params: list[dict[str, str]] = []
+        for t in raw_transitions:
+            t_id = t["transition_id"]
+            for partner in t.get("conflicts", []):
+                partner_id = op_to_tid.get(str(partner), str(partner))
+                conflicts_params.append({"from_id": t_id, "to_id": partner_id})
+
+        if conflicts_params:
+            session.run(LOAD_CONFLICTS_QUERY, {"conflicts": conflicts_params})
 
         return {
             "states_loaded": len(states_params),

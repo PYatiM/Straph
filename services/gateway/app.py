@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.middleware import EventInterceptorMiddleware
@@ -145,6 +145,90 @@ def create_gateway_app(
         limiter=limiter,
         limit=rate_limit,
     )
+
+    @app.get("/", include_in_schema=False)
+    async def root(request: Request) -> Response:
+        accept = request.headers.get("accept", "")
+        if "text/html" in accept:
+            html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Straph API Gateway — Control Portal</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 40px; }
+    .container { max-width: 860px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 32px; }
+    h1 { margin-top: 0; color: #38bdf8; font-size: 26px; }
+    p { color: #cbd5e1; line-height: 1.5; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
+    a.card { display: block; background: #0f172a; border: 1px solid #38bdf8; border-radius: 8px; padding: 18px; color: #f8fafc; text-decoration: none; transition: background 0.15s; }
+    a.card:hover { background: #1e3a8a; }
+    .card-title { font-weight: 700; font-size: 16px; color: #38bdf8; margin-bottom: 6px; }
+    .card-url { font-family: monospace; font-size: 13px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Straph API Gateway (:8000)</h1>
+    <p>The reverse-proxy telemetry gateway is running and forwarding API traffic to <code>http://target-app:8001</code>.</p>
+    <div class="grid">
+      <a class="card" href="http://127.0.0.1:8080/ui">
+        <div class="card-title">1. Analyst Security Triage Dashboard</div>
+        <div class="card-url">http://127.0.0.1:8080/ui</div>
+      </a>
+      <a class="card" href="http://127.0.0.1:8001/docs">
+        <div class="card-title">2. Straph-Shop Swagger UI (Target App)</div>
+        <div class="card-url">http://127.0.0.1:8001/docs</div>
+      </a>
+      <a class="card" href="http://127.0.0.1:7474">
+        <div class="card-title">3. Neo4j Workflow Graph Browser</div>
+        <div class="card-url">http://127.0.0.1:7474</div>
+      </a>
+      <a class="card" href="http://127.0.0.1:8000/health">
+        <div class="card-title">4. Gateway &amp; Downstream Health Check</div>
+        <div class="card-url">http://127.0.0.1:8000/health</div>
+      </a>
+    </div>
+  </div>
+</body>
+</html>"""
+            return HTMLResponse(content=html, status_code=200)
+
+        return JSONResponse(
+            content={
+                "service": "straph-api-gateway",
+                "status": "running",
+                "target_app_url": str(request.app.state.target_app_url),
+                "endpoints": {
+                    "gateway_health": "http://127.0.0.1:8000/health",
+                    "target_app_swagger_docs": "http://127.0.0.1:8001/docs",
+                    "analyst_dashboard_ui": "http://127.0.0.1:8080/ui",
+                    "neo4j_browser": "http://127.0.0.1:7474",
+                },
+                "proxied_routes": [
+                    "POST /cart/items",
+                    "POST /orders",
+                    "GET /orders/{order_id}",
+                    "PUT /orders/{order_id}/address",
+                    "POST /orders/{order_id}/payment",
+                    "POST /payments/webhook",
+                    "POST /orders/{order_id}/fulfill",
+                    "POST /orders/{order_id}/ship",
+                    "POST /orders/{order_id}/deliver",
+                    "POST /orders/{order_id}/cancel",
+                    "POST /orders/{order_id}/refund",
+                ],
+            },
+            status_code=200,
+        )
+
+    @app.get("/ui", include_in_schema=False)
+    async def redirect_ui() -> RedirectResponse:
+        return RedirectResponse(url="http://127.0.0.1:8080/ui")
+
+    @app.get("/ui/alerts/{alert_id}", include_in_schema=False)
+    async def redirect_ui_alert(alert_id: str) -> RedirectResponse:
+        return RedirectResponse(url=f"http://127.0.0.1:8080/ui/alerts/{alert_id}")
 
     @app.get("/health", include_in_schema=False)
     async def health(request: Request) -> JSONResponse:

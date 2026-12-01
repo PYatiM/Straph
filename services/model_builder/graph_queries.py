@@ -32,6 +32,12 @@ MATCH p = shortestPath((s1:State {id: $from_state})-[:NEXT*..20]->(s2:State {id:
 RETURN count(p) > 0 AS reachable
 """
 
+CYPHER_CONFLICTING_TRANSITIONS = """
+MATCH (t1:Transition)-[:CONFLICTS_WITH]->(t2:Transition)
+WHERE t1.operation = $operation_id OR t1.id = $operation_id OR t1.path_template = $operation_id
+RETURN t2.operation AS operation, t2.id AS transition_id
+"""
+
 
 def _get_driver_instance(driver_or_session: Any) -> InMemoryGraphDriver | None:
     if isinstance(driver_or_session, InMemoryGraphDriver):
@@ -201,3 +207,31 @@ def is_state_reachable(driver: Any, from_state: str, target_state: str) -> bool:
     )
     rec = res.single() if hasattr(res, "single") else None
     return bool(rec.get("reachable")) if rec else False
+
+
+def get_conflicting_transitions(driver: Any, operation_id: str) -> list[str]:
+    """Return conflicting partner operation strings for a given operation_id."""
+    mem_driver = _get_driver_instance(driver)
+    if mem_driver is not None:
+        transitions_dict = mem_driver.get_transitions()
+        matching_t_ids = {
+            t_id
+            for t_id, tr in transitions_dict.items()
+            if tr.get("operation") == operation_id
+            or t_id == operation_id
+            or tr.get("path_template") == operation_id
+        }
+        conflicts: list[str] = []
+        for rel in mem_driver.get_relationships("CONFLICTS_WITH"):
+            if rel.get("from_id") in matching_t_ids:
+                to_id = str(rel.get("to_id", ""))
+                partner_tr = transitions_dict.get(to_id)
+                partner_op = partner_tr.get("operation", to_id) if partner_tr else to_id
+                if partner_op and partner_op not in conflicts:
+                    conflicts.append(partner_op)
+        return conflicts
+
+    session = driver.session() if hasattr(driver, "session") else driver
+    res = session.run(CYPHER_CONFLICTING_TRANSITIONS, {"operation_id": operation_id})
+    records = res.data() if hasattr(res, "data") else [dict(r) for r in res]
+    return [str(r.get("operation") or r.get("transition_id")) for r in records]

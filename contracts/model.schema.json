@@ -63,6 +63,12 @@
             "items": {"type": "string", "minLength": 1}
           },
           "single_use": {"type": "boolean"},
+          "conflicts": {
+            "description": "Optional list of mutually exclusive operation IDs",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          },
           "provenance": {"enum": ["spec", "trace", "both"]},
           "support_count": {"type": "integer", "minimum": 0},
           "review_status": {"enum": ["confirmed", "candidate", "rejected"]}
