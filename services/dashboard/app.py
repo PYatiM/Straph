@@ -10,7 +10,7 @@ from typing import Any
 
 import jsonschema
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from services.dashboard.alert_store import SQLiteAlertStore
@@ -68,6 +68,11 @@ def create_dashboard_app(
                     status_code=500,
                     detail=f"Outgoing alert contract validation failed: {err.message}",
                 ) from err
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        """Redirect root URL to the interactive Analyst Triage UI."""
+        return RedirectResponse(url="/ui")
 
     @app.get("/health")
     def health() -> dict[str, str]:
