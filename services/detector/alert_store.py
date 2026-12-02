@@ -14,12 +14,22 @@ class SQLiteAlertStore:
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(
+            self.db_path,
+            check_same_thread=False,
+            timeout=30.0,
+        )
         self._init_db()
 
     def _init_db(self) -> None:
         with self._lock, self._conn:
+            self._conn.execute("PRAGMA busy_timeout = 5000")
+            if self.db_path != ":memory:":
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                self._conn.execute("PRAGMA synchronous = NORMAL")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS alerts (

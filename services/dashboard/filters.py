@@ -16,9 +16,11 @@ class AlertFilterEngine:
 
     @staticmethod
     def _get_json_column(conn: sqlite3.Connection) -> str:
-        """Determine whether alerts table uses alert_json or raw_json column."""
+        """Determine SQL expression to read serialized JSON across legacy and unified schemas."""
         cursor = conn.execute("PRAGMA table_info(alerts)")
         columns = {row[1] for row in cursor.fetchall()}
+        if "alert_json" in columns and "raw_json" in columns:
+            return "COALESCE(alert_json, raw_json)"
         return "alert_json" if "alert_json" in columns else "raw_json"
 
     @classmethod
@@ -87,6 +89,6 @@ class AlertFilterEngine:
 
         cursor = conn.execute(select_query, paginated_params)
         rows = cursor.fetchall()
-        alerts = [json.loads(row[0]) for row in rows]
+        alerts = [json.loads(row[0]) for row in rows if row[0] is not None]
 
         return alerts, total_count

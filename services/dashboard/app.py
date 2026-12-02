@@ -148,14 +148,15 @@ def create_dashboard_app(
         clean_label = label if label and label.strip() else None
         clean_rule = rule if rule and rule.strip() else None
 
-        alerts, total = AlertFilterEngine.apply_filters(
-            conn=s._conn,
-            label=clean_label,
-            rule=clean_rule,
-            min_rank=min_rank,
-            offset=offset,
-            limit=limit,
-        )
+        with s._lock:
+            alerts, total = AlertFilterEngine.apply_filters(
+                conn=s._conn,
+                label=clean_label,
+                rule=clean_rule,
+                min_rank=min_rank,
+                offset=offset,
+                limit=limit,
+            )
         return request.app.state.templates.TemplateResponse(
             request=request,
             name="index.html",
