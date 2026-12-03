@@ -11,7 +11,9 @@ single-use transfer execution:
 
 from __future__ import annotations
 
+import os
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated
@@ -21,6 +23,39 @@ from pydantic import BaseModel, Field
 
 FIRST_TRANSFER_ID = 1001
 DEFAULT_OTP_CODE = "123456"
+
+ENV_SKIP_OTP = "ALLOW_SKIP_OTP"
+ENV_DOUBLE_TRANSFER = "ALLOW_DOUBLE_TRANSFER"
+_TRUE_VALUES = frozenset({"true", "1", "yes", "on"})
+
+
+def _is_enabled(environ: Mapping[str, str], name: str) -> bool:
+    return environ.get(name, "").strip().lower() in _TRUE_VALUES
+
+
+@dataclass(frozen=True, slots=True)
+class TransferFlaws:
+    """Toggleable planted logic flaws for the 2FA Bank Transfer target app."""
+
+    skip_otp: bool = False
+    double_transfer: bool = False
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> TransferFlaws:
+        """Read flaw flags from ``environ`` (defaults to ``os.environ``)."""
+        env = os.environ if environ is None else environ
+        return cls(
+            skip_otp=_is_enabled(env, ENV_SKIP_OTP),
+            double_transfer=_is_enabled(env, ENV_DOUBLE_TRANSFER),
+        )
+
+    @property
+    def enabled(self) -> tuple[str, ...]:
+        pairs = (
+            (ENV_SKIP_OTP, self.skip_otp),
+            (ENV_DOUBLE_TRANSFER, self.double_transfer),
+        )
+        return tuple(name for name, on in pairs if on)
 
 
 class TransferState(StrEnum):
@@ -202,6 +237,10 @@ def _get_repo(request: Request) -> TransferRepository:
     return request.app.state.transfer_repository
 
 
+def _get_flaws(request: Request) -> TransferFlaws:
+    return request.app.state.transfer_flaws
+
+
 def _load_owned_transfer(
     repo: TransferRepository,
     transfer_id: str,
@@ -216,10 +255,15 @@ def _load_owned_transfer(
     return record
 
 
-def create_transfer_app(*, strict: bool = True) -> FastAPI:
+def create_transfer_app(
+    *,
+    strict: bool = True,
+    flaws: TransferFlaws | None = None,
+) -> FastAPI:
     """Create a FastAPI app for the 2FA Bank Transfer workflow with fresh state."""
     app = FastAPI(title="Straph 2FA Bank Transfer Target App")
     app.state.transfer_repository = TransferRepository(strict=strict)
+    app.state.transfer_flaws = flaws if flaws is not None else TransferFlaws.from_env()
 
     @app.get("/health", include_in_schema=False)
     def health() -> dict[str, str]:
@@ -310,6 +354,7 @@ def create_transfer_app(*, strict: bool = True) -> FastAPI:
         caller_sub: Annotated[str, Depends(get_caller_sub)],
         caller_roles: Annotated[frozenset[str], Depends(get_caller_roles)],
         repo: Annotated[TransferRepository, Depends(_get_repo)],
+        flaws: Annotated[TransferFlaws, Depends(_get_flaws)],
     ) -> ConfirmTransferResponse:
         if "customer" not in caller_roles:
             raise HTTPException(
@@ -317,8 +362,17 @@ def create_transfer_app(*, strict: bool = True) -> FastAPI:
                 detail="role 'customer' is required to confirm a transfer",
             )
         _load_owned_transfer(repo, transfer_id, caller_sub)
+        extra_sources: set[TransferState] = set()
+        if flaws.skip_otp:
+            extra_sources.add(TransferState.TRANSFER_INIT)
+        if flaws.double_transfer:
+            extra_sources.add(TransferState.EXECUTED)
         try:
-            updated = repo.transition_state(transfer_id, TransferState.EXECUTED)
+            updated = repo.transition_state(
+                transfer_id,
+                TransferState.EXECUTED,
+                extra_sources=frozenset(extra_sources),
+            )
         except InvalidTransferTransitionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
         repo.increment_execution_count(transfer_id)
