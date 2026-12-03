@@ -40,6 +40,7 @@ class AlertBuilder:
         event: dict[str, Any],
         classification: ClassificationResult,
         model_version: str,
+        collision_details: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Build schema-validated alert dictionary from instance, event, and classification."""
         alert_id = str(uuid.uuid4())
@@ -93,6 +94,9 @@ class AlertBuilder:
 
         if classification.secondary_label is not None:
             alert["secondary_label"] = classification.secondary_label
+
+        if collision_details is not None:
+            alert["collision_details"] = collision_details
 
         # Validate strictly against contracts/alert.schema.json
         jsonschema.validate(instance=alert, schema=self.schema)

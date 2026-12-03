@@ -33,5 +33,6 @@
     "retry": false
   },
   "model_version": "checkout-v0",
-  "rank_score": null
+  "rank_score": null,
+  "collision_details": null
 }

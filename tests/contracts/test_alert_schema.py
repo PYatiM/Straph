@@ -95,6 +95,7 @@ def test_valid_payload_passes(
         ("R2", "SKIPPED"),
         ("R3", "OUT_OF_ORDER"),
         ("R4", "UNMODELED"),
+        ("R5", "COLLISION"),
     ],
 )
 def test_all_valid_rules_and_labels_pass(
@@ -159,7 +160,7 @@ def test_nullable_observed_state_passes(
 
 @pytest.mark.parametrize(
     "bad_rule",
-    ["R5", "R-1", "R", "r0", "r2", "UNKNOWN", "RULE_0", "", 0],
+    ["R6", "R-1", "R", "r0", "r2", "UNKNOWN", "RULE_0", "", 0],
 )
 def test_reject_unknown_rule_strings(
     alert_validator: Draft202012Validator,
@@ -353,3 +354,75 @@ def test_secondary_label_not_required(
     """Ensure secondary_label is optional (absent from the base payload)."""
     assert "secondary_label" not in valid_alert_payload
     assert alert_validator.is_valid(valid_alert_payload)
+
+
+def test_collision_example_file(alert_validator: Draft202012Validator) -> None:
+    """Validate contracts/examples/alert_collision.json against the schema."""
+    example: dict[str, Any] = load_json(CONTRACTS_DIR / "examples" / "alert_collision.json")
+    errors: list[Any] = list(alert_validator.iter_errors(example))
+    assert errors == [], f"Expected no validation errors, got: {errors}"
+    assert example["label"] == "COLLISION"
+    assert example["rule"] == "R5"
+    assert example["collision_details"]["collision_type"] == "SAME_OPERATION"
+
+
+@pytest.mark.parametrize(
+    "collision_type",
+    ["SAME_OPERATION", "CONFLICTING_OPERATIONS", "CROSS_IDENTITY"],
+)
+def test_valid_collision_details_types_pass(
+    alert_validator: Draft202012Validator,
+    valid_alert_payload: dict[str, Any],
+    collision_type: str,
+) -> None:
+    """Verify all three collision_type enum values validate cleanly."""
+    payload: dict[str, Any] = copy.deepcopy(valid_alert_payload)
+    payload["label"] = "COLLISION"
+    payload["rule"] = "R5"
+    payload["collision_details"] = {
+        "conflicting_event_ids": ["1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"],
+        "window_ms": 100,
+        "collision_type": collision_type,
+    }
+    assert alert_validator.is_valid(payload)
+
+
+def test_collision_details_null_or_omitted_passes(
+    alert_validator: Draft202012Validator,
+    valid_alert_payload: dict[str, Any],
+) -> None:
+    """Verify collision_details is optional and may be null."""
+    assert "collision_details" not in valid_alert_payload
+    assert alert_validator.is_valid(valid_alert_payload)
+    payload: dict[str, Any] = copy.deepcopy(valid_alert_payload)
+    payload["collision_details"] = None
+    assert alert_validator.is_valid(payload)
+
+
+@pytest.mark.parametrize(
+    "bad_collision_details",
+    [
+        {"conflicting_event_ids": ["ev-1"], "window_ms": 100, "collision_type": "UNKNOWN"},
+        {"conflicting_event_ids": ["ev-1"], "window_ms": -5, "collision_type": "SAME_OPERATION"},
+        {"window_ms": 100, "collision_type": "SAME_OPERATION"},
+        {"conflicting_event_ids": ["ev-1"], "collision_type": "SAME_OPERATION"},
+        {"conflicting_event_ids": ["ev-1"], "window_ms": 100},
+        {
+            "conflicting_event_ids": ["ev-1"],
+            "window_ms": 100,
+            "collision_type": "SAME_OPERATION",
+            "extra": True,
+        },
+    ],
+)
+def test_reject_invalid_collision_details(
+    alert_validator: Draft202012Validator,
+    valid_alert_payload: dict[str, Any],
+    bad_collision_details: dict[str, Any],
+) -> None:
+    """Ensure malformed collision_details objects fail schema validation."""
+    payload: dict[str, Any] = copy.deepcopy(valid_alert_payload)
+    payload["label"] = "COLLISION"
+    payload["rule"] = "R5"
+    payload["collision_details"] = bad_collision_details
+    assert not alert_validator.is_valid(payload)
