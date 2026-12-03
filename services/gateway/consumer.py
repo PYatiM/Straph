@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import signal
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -150,19 +151,36 @@ class AsyncKafkaConsumer:
             self._producer.flush(1.0)
         log.warning("Routed invalid event to deadletter: %s", error_message)
 
-    def poll_and_process_one(self, timeout: float = 1.0) -> dict[str, Any] | None:
+    def poll_and_process_one(
+        self,
+        timeout: float = 1.0,
+        *,
+        auto_commit: bool = True,
+    ) -> dict[str, Any] | None:
         """Poll a single message, validate it, route to deadletter if invalid, and commit offset."""
+        payload, msg = self._poll_one_with_msg(timeout=timeout)
+        if (
+            payload is not None
+            and auto_commit
+            and msg is not None
+            and hasattr(self._consumer, "commit")
+        ):
+            self._consumer.commit(message=msg, asynchronous=False)
+        return payload
+
+    def _poll_one_with_msg(self, timeout: float = 1.0) -> tuple[dict[str, Any] | None, Any]:
+        """Poll and validate one message without committing valid offsets yet."""
         msg = self._consumer.poll(timeout)
         if msg is None:
-            return None
+            return None, None
 
         # Handle KafkaError
         if hasattr(msg, "error") and msg.error():
             err = msg.error()
             if isinstance(err, KafkaError) and err.code() == KafkaError._PARTITION_EOF:
-                return None
+                return None, None
             log.error("Kafka consumer error: %s", err)
-            return None
+            return None, None
 
         raw_val = msg.value() if hasattr(msg, "value") else msg
         msg_topic = msg.topic() if hasattr(msg, "topic") else self.topic
@@ -170,12 +188,9 @@ class AsyncKafkaConsumer:
         is_valid, payload, error_msg = self.process_raw_value(raw_val)
 
         if is_valid and payload is not None:
-            # Commit processed valid event offset
-            if hasattr(self._consumer, "commit"):
-                self._consumer.commit(message=msg, asynchronous=False)
-            return payload
+            return payload, msg
 
-        # Route invalid payload to deadletter queue
+        # Route invalid payload to deadletter queue and commit poison pill
         self.route_to_deadletter(
             raw_or_parsed=payload if payload is not None else raw_val,
             error_message=error_msg or "Unknown validation failure",
@@ -183,20 +198,27 @@ class AsyncKafkaConsumer:
         )
         if hasattr(self._consumer, "commit"):
             self._consumer.commit(message=msg, asynchronous=False)
-        return None
+        return None, None
 
     async def run(
         self,
-        handler: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        handler: Callable[[dict[str, Any]], Any] | None = None,
         poll_interval: float = 0.1,
     ) -> None:
-        """Continuously poll messages until stop() is invoked."""
+        """Continuously poll messages until stop() is invoked, committing after handler success."""
         self.running = True
         while self.running:
-            payload = await asyncio.to_thread(self.poll_and_process_one, timeout=poll_interval)
-            if payload and handler:
-                try:
-                    await handler(payload)
-                except Exception:
-                    log.exception("Handler failed while processing event")
+            payload, msg = await asyncio.to_thread(self._poll_one_with_msg, timeout=poll_interval)
+            if payload is not None:
+                if handler is not None:
+                    try:
+                        res = handler(payload)
+                        if inspect.isawaitable(res):
+                            await res
+                    except Exception:
+                        log.exception("Handler failed while processing event; offset not committed")
+                        await asyncio.sleep(0.01)
+                        continue
+                if msg is not None and hasattr(self._consumer, "commit"):
+                    self._consumer.commit(message=msg, asynchronous=False)
             await asyncio.sleep(0.01)

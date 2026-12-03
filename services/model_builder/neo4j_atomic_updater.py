@@ -42,6 +42,24 @@ CREATE (tr:Transition:Active:CurrentVersion {
 })
 """
 
+LOAD_ACTIVE_RELATIONSHIPS_QUERY = """
+UNWIND $edges AS edge
+MATCH (src:State:Active {state_id: edge.from_state, version: $new_version})
+MATCH (tr:Transition:Active {transition_id: edge.transition_id, version: $new_version})
+MATCH (dst:State:Active {state_id: edge.to_state, version: $new_version})
+MERGE (src)-[:OUTGOING]->(tr)
+MERGE (tr)-[:TARGET]->(dst)
+MERGE (src)-[:NEXT {transition_id: edge.transition_id, operation: edge.operation}]->(dst)
+"""
+
+LOAD_ACTIVE_CONFLICTS_QUERY = """
+UNWIND $conflicts AS c
+MATCH (t1:Transition:Active {transition_id: c.from_transition_id, version: $new_version})
+MATCH (t2:Transition:Active {version: $new_version})
+WHERE t2.operation = c.target_op OR t2.transition_id = c.target_op
+MERGE (t1)-[:CONFLICTS_WITH]->(t2)
+"""
+
 UPDATE_METADATA_QUERY = """
 MERGE (m:ModelMetadata {id: 'active'})
 SET m.active_version = $new_version
@@ -80,9 +98,37 @@ class AtomicNeo4jUpdater:
                     "support_count": int(tr.get("support_count", 0)),
                     "allowed_roles": list(tr.get("allowed_roles", [])),
                     "review_status": str(tr.get("review_status", "confirmed")),
+                    "from_states": list(tr.get("from_states", [])),
+                    "to_state": str(tr.get("to_state", "")),
+                    "conflicts": list(tr.get("conflicts", [])),
                 }
             )
         return new_version, states, transitions
+
+    @staticmethod
+    def _build_edge_payloads(
+        transitions: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        edges: list[dict[str, Any]] = []
+        conflicts: list[dict[str, Any]] = []
+        for tr in transitions:
+            for src in tr.get("from_states", []):
+                edges.append(
+                    {
+                        "from_state": src,
+                        "transition_id": tr["id"],
+                        "to_state": tr["to_state"],
+                        "operation": tr["operation"],
+                    }
+                )
+            for target_op in tr.get("conflicts", []):
+                conflicts.append(
+                    {
+                        "from_transition_id": tr["id"],
+                        "target_op": target_op,
+                    }
+                )
+        return edges, conflicts
 
     def _activate_in_memory(
         self,
@@ -128,6 +174,46 @@ class AtomicNeo4jUpdater:
                 "_labels": {"Transition", "Active", "CurrentVersion"},
             }
 
+        # 2.5 Wire relationships for the newly active model
+        edges, conflicts = self._build_edge_payloads(transitions)
+        driver.relationships = [
+            r
+            for r in driver.relationships
+            if r.get("type") not in ("OUTGOING", "TARGET", "NEXT", "CONFLICTS_WITH")
+        ]
+        for edge in edges:
+            driver.relationships.append(
+                {
+                    "type": "OUTGOING",
+                    "from_state": edge["from_state"],
+                    "transition_id": edge["transition_id"],
+                }
+            )
+            driver.relationships.append(
+                {
+                    "type": "TARGET",
+                    "transition_id": edge["transition_id"],
+                    "to_state": edge["to_state"],
+                }
+            )
+            driver.relationships.append(
+                {
+                    "type": "NEXT",
+                    "from_state": edge["from_state"],
+                    "to_state": edge["to_state"],
+                    "transition_id": edge["transition_id"],
+                    "operation": edge["operation"],
+                }
+            )
+        for c in conflicts:
+            driver.relationships.append(
+                {
+                    "type": "CONFLICTS_WITH",
+                    "from_transition_id": c["from_transition_id"],
+                    "target_op": c["target_op"],
+                }
+            )
+
         # 3. Update ModelMetadata node
         metadata_bucket["active"] = {
             "id": "active",
@@ -145,6 +231,7 @@ class AtomicNeo4jUpdater:
             return
 
         new_version, states, transitions = self._prepare_payload(new_model_dict)
+        edges, conflicts = self._build_edge_payloads(transitions)
 
         def _tx_work(tx: Any) -> None:
             tx.run(ARCHIVE_ACTIVE_NODES_QUERY, {"old_version": "archived"})
@@ -153,6 +240,16 @@ class AtomicNeo4jUpdater:
                 LOAD_ACTIVE_TRANSITIONS_QUERY,
                 {"transitions": transitions, "new_version": new_version},
             )
+            if edges:
+                tx.run(
+                    LOAD_ACTIVE_RELATIONSHIPS_QUERY,
+                    {"edges": edges, "new_version": new_version},
+                )
+            if conflicts:
+                tx.run(
+                    LOAD_ACTIVE_CONFLICTS_QUERY,
+                    {"conflicts": conflicts, "new_version": new_version},
+                )
             tx.run(UPDATE_METADATA_QUERY, {"new_version": new_version})
 
         if hasattr(session, "execute_write"):
@@ -186,9 +283,16 @@ class AtomicNeo4jUpdater:
             ]
             return {"states": active_states, "transitions": active_transitions}
 
-        session = driver.session() if hasattr(driver, "session") else driver
-        st_res = session.run("MATCH (s:State:Active) RETURN s")
-        tr_res = session.run("MATCH (t:Transition:Active) RETURN t")
+        if hasattr(driver, "session"):
+            with driver.session() as session:
+                st_res = session.run("MATCH (s:State:Active) RETURN s")
+                tr_res = session.run("MATCH (t:Transition:Active) RETURN t")
+                return {
+                    "states": [dict(r["s"]) for r in st_res],
+                    "transitions": [dict(r["t"]) for r in tr_res],
+                }
+        st_res = driver.run("MATCH (s:State:Active) RETURN s")
+        tr_res = driver.run("MATCH (t:Transition:Active) RETURN t")
         return {
             "states": [dict(r["s"]) for r in st_res],
             "transitions": [dict(r["t"]) for r in tr_res],

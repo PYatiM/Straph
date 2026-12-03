@@ -22,3 +22,5 @@ jobs:
         run: ruff format --check .
       - name: Pytest
         run: pytest tests/contracts/ tests/infra/
+      - name: Full pytest suite
+        run: pytest

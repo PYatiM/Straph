@@ -64,6 +64,7 @@ class AlertBuilder:
         label = str(classification.label or "UNMODELED")
         owasp_class = self.owasp_map.get(rule, "BLA6")
 
+        event_flags = event.get("flags") if isinstance(event.get("flags"), dict) else {}
         alert: dict[str, Any] = {
             "alert_id": alert_id,
             "event_id": event_id,
@@ -86,8 +87,10 @@ class AlertBuilder:
             "owasp_class": owasp_class,
             "flags": {
                 "tainted": bool(instance.tainted),
-                "late": False,
-                "retry": bool(event.get("idempotency_key") is not None),
+                "late": bool(event_flags.get("late", False)),
+                "retry": bool(
+                    event_flags.get("retry", False) or event.get("idempotency_key") is not None
+                ),
             },
             "model_version": str(model_version or "unknown"),
         }

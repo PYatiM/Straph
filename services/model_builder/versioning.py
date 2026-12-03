@@ -34,6 +34,19 @@ class ModelVersionManager:
         stamped["model_version"] = version_id
         return version_id, stamped
 
+    def stamp_schema_version(
+        self,
+        model_dict: dict[str, Any],
+        timestamp: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Return (version_id, stamped_model_copy) conforming to model.schema.json (<hash>@<ISO-UTC>)."""
+        content_hash = self.generate_version_hash(model_dict)
+        ts = timestamp or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        version_id = f"{content_hash}@{ts}"
+        stamped = copy.deepcopy(model_dict)
+        stamped["model_version"] = version_id
+        return version_id, stamped
+
     def register_version(
         self,
         registry_path: str | Path,

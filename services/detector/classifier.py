@@ -47,6 +47,13 @@ def normalize_op_template(method: str, path_template: str) -> str:
 def history_has_op(history: list[dict[str, Any]], op_template: str, norm_path: str) -> bool:
     """Check if instance history contains accepted occurrence of operation."""
     for h in history:
+        if "status_code" in h:
+            try:
+                sc = int(h["status_code"])
+            except (TypeError, ValueError):
+                sc = 200
+            if not (200 <= sc < 300):
+                continue
         h_op = h.get("operation")
         if isinstance(h_op, str):
             if h_op in (op_template, norm_path) or normalize_path(h_op) == norm_path:
@@ -250,12 +257,14 @@ def classify(
         or raw_path in tables.source_states
     )
     if not is_modeled:
+        r4_status = int(event.get("status_code", 200))
+        r4_severity = "accepted" if 200 <= r4_status < 300 else "attempted"
         return ClassificationResult(
             is_violation=True,
             label="UNMODELED",
             rule="R4",
             secondary_label=None,
-            severity="attempted",
+            severity=r4_severity,
             missing=[],
             expected_path=[],
         )

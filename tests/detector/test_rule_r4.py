@@ -97,3 +97,25 @@ def test_arbitrary_method_and_path_trigger_r4(
     assert result is not None
     assert result.rule == "R4"
     assert result.label == "UNMODELED"
+    assert result.severity == "accepted"
+
+
+def test_failed_one_shot_history_does_not_trigger_r1_replay(tables: ModelTables) -> None:
+    """A prior 500 failure of a one-shot operation must not trigger R1 REPLAYED."""
+    inst = InstanceRecord(
+        resource_type="Order",
+        resource_id="1002",
+        current_state="ORDER_CREATED",
+        owner_subject="user-1",
+        history=[{"operation": "POST /orders/{id}/refund", "status_code": 500}],
+    )
+    event = {
+        "event_id": "00000000-0000-4000-8000-000000000077",
+        "operation": {"method": "POST", "path_template": "/orders/{id}/refund"},
+        "status_code": 409,
+        "subject": {"sub": "support-1", "role": "support"},
+    }
+    result = classify(inst, event, tables)
+    assert result is not None
+    assert result.rule == "R2"
+    assert result.label == "SKIPPED"

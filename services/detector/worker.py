@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -188,3 +190,52 @@ class DetectorWorker:
             return alert
 
         return None
+
+
+async def run_kafka_worker(
+    *,
+    bootstrap_servers: str | None = None,
+    events_topic: str | None = None,
+    group_id: str | None = None,
+    alerts_db_path: str | None = None,
+) -> None:
+    """Consume API events from Kafka and persist emitted alerts to SQLite."""
+    from services.gateway.bootstrap_topics import bootstrap_topics
+    from services.gateway.consumer import AsyncKafkaConsumer
+
+    servers = bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+    topic = events_topic or os.getenv("EVENTS_TOPIC", "api.events")
+    group = group_id or os.getenv("KAFKA_GROUP_ID", "straph-detector")
+    db_path = alerts_db_path or os.getenv("ALERTS_DB_PATH", "/data/alerts.db")
+
+    try:
+        bootstrap_topics(bootstrap_servers=servers)
+    except Exception:
+        log.warning(
+            "Kafka topic bootstrap skipped or failed; continuing with consumer startup",
+            exc_info=True,
+        )
+
+    alert_store = SQLiteAlertStore(db_path)
+    worker = DetectorWorker(alert_store=alert_store)
+    consumer = AsyncKafkaConsumer(
+        bootstrap_servers=servers,
+        group_id=group,
+        topics=[topic],
+    )
+    log.info(
+        "Detector Kafka worker started (servers=%s, topic=%s, group=%s, db=%s)",
+        servers,
+        topic,
+        group,
+        db_path,
+    )
+    try:
+        await consumer.run(worker.process_event)
+    finally:
+        alert_store.close()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(run_kafka_worker())

@@ -72,7 +72,7 @@ def extract_caller_sub(request: Request) -> str:
                 return val.strip()
 
     # 2. Check explicit caller identity headers
-    for header in ("x-caller-sub", "x-user-id", "x-subject"):
+    for header in ("x-caller-sub", "x-user-sub", "x-user-id", "x-subject"):
         val = request.headers.get(header)
         if isinstance(val, str) and val.strip():
             return val.strip()

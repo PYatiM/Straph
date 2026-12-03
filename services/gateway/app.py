@@ -55,9 +55,9 @@ def normalize_route_template(path: str) -> str:
     if not segments:
         return "/"
 
-    # In Straph workflow, /orders/<id>/... uses {id} in reference models
+    # Normalize entity ID segments for modeled collections (/orders/<id>/..., /transfers/<id>/...)
     if (
-        segments[0] == "orders"
+        segments[0] in ("orders", "transfers")
         and len(segments) >= 2
         and (UUID_OR_ID_SEGMENT.match(segments[1]) or segments[1] != "items")
     ):
