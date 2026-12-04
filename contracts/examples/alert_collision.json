@@ -1,0 +1,39 @@
+{
+  "alert_id": "7f3a1c2e-9b4d-4e8a-a123-6c8f9e0d1a2b",
+  "event_id": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "timestamp": "2026-10-29T13:00:00.035Z",
+  "label": "COLLISION",
+  "rule": "R5",
+  "severity": "accepted",
+  "subject": {
+    "issuer": "straph-eval",
+    "sub": "support-agent-2",
+    "role": "support"
+  },
+  "resource": {
+    "type": "Order",
+    "id": "5001"
+  },
+  "expected_path": [],
+  "observed": {
+    "operation": "POST /orders/{id}/refund",
+    "state": "DELIVERED",
+    "status_code": 200
+  },
+  "missing": [],
+  "owasp_class": "BLA3",
+  "flags": {
+    "tainted": true,
+    "late": false,
+    "retry": false
+  },
+  "model_version": "9fceb02d41@2026-10-13T09:00:00Z",
+  "rank_score": null,
+  "collision_details": {
+    "conflicting_event_ids": [
+      "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    ],
+    "window_ms": 100,
+    "collision_type": "SAME_OPERATION"
+  }
+}

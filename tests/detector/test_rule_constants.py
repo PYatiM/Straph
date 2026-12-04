@@ -56,6 +56,7 @@ def test_violation_label_enum_values() -> None:
         "REPLAYED",
         "IDENTITY_MISMATCH",
         "UNMODELED",
+        "COLLISION",
     }
     actual_labels: set[str] = {label.value for label in ViolationLabel}
     assert actual_labels == expected_labels
@@ -67,7 +68,7 @@ def test_violation_label_enum_values() -> None:
 
 def test_rule_id_enum_values() -> None:
     """Assert RuleId enum defines all expected detection rule identifiers."""
-    expected_rules: set[str] = {"R0", "R1", "R2", "R3", "R4"}
+    expected_rules: set[str] = {"R0", "R1", "R2", "R3", "R4", "R5"}
     actual_rules: set[str] = {rule.value for rule in RuleId}
     assert actual_rules == expected_rules
 

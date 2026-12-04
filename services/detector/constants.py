@@ -11,6 +11,7 @@ class ViolationLabel(str, Enum):
     REPLAYED = "REPLAYED"
     IDENTITY_MISMATCH = "IDENTITY_MISMATCH"
     UNMODELED = "UNMODELED"
+    COLLISION = "COLLISION"
 
 
 class RuleId(str, Enum):
@@ -21,6 +22,7 @@ class RuleId(str, Enum):
     R2 = "R2"
     R3 = "R3"
     R4 = "R4"
+    R5 = "R5"
 
 
 class SeverityLevel(str, Enum):
