@@ -108,6 +108,22 @@ services:
       - alerts-data:/data
     restart: unless-stopped
 
+  detector:
+    build:
+      context: .
+      dockerfile: services/detector/Dockerfile
+    depends_on:
+      - kafka
+      - redis
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EVENTS_TOPIC: api.events
+      KAFKA_GROUP_ID: straph-detector
+      ALERTS_DB_PATH: /data/alerts.db
+    volumes:
+      - alerts-data:/data
+    restart: unless-stopped
+
   ranker:
     build:
       context: .
