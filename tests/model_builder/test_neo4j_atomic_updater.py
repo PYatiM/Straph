@@ -62,3 +62,11 @@ def test_atomic_swap_archives_old_and_activates_only_new_model() -> None:
         ]
         assert len(archived_states) == 2
         assert all("Active" not in s["_labels"] for s in archived_states)
+
+        # Relationships are wired for the newly active v2 model
+        outgoing = driver.get_relationships("OUTGOING")
+        targets = driver.get_relationships("TARGET")
+        next_edges = driver.get_relationships("NEXT")
+        assert any(r["from_state"] == "S0_NEW" and r["transition_id"] == "T1_V2" for r in outgoing)
+        assert any(r["transition_id"] == "T1_V2" and r["to_state"] == "S1_NEW" for r in targets)
+        assert any(r["from_state"] == "S0_NEW" and r["to_state"] == "S1_NEW" for r in next_edges)

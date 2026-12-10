@@ -9,6 +9,7 @@ from services.model_builder.neo4j_loader import InMemoryGraphDriver, InMemoryGra
 
 CYPHER_LEGAL_TRANSITIONS = """
 MATCH (s:State {id: $current_state})-[:OUTGOING]->(t:Transition)-[:TARGET]->(target:State)
+WHERE NOT s:ArchivedVersion AND NOT t:ArchivedVersion AND NOT target:ArchivedVersion
 RETURN t.id AS transition_id,
        t.operation AS operation,
        t.allowed_roles AS allowed_roles,
@@ -18,23 +19,27 @@ RETURN t.id AS transition_id,
 
 CYPHER_SOURCE_STATES = """
 MATCH (s:State)-[:OUTGOING]->(t:Transition)
-WHERE t.operation = $operation_id OR t.id = $operation_id
+WHERE NOT s:ArchivedVersion AND NOT t:ArchivedVersion
+  AND (t.operation = $operation_id OR t.id = $operation_id)
 RETURN s.id AS source_state
 """
 
 CYPHER_SHORTEST_PATH = """
 MATCH p = shortestPath((s1:State {id: $from_state})-[:NEXT*..10]->(s2:State {id: $to_state}))
+WHERE NOT s1:ArchivedVersion AND NOT s2:ArchivedVersion
 RETURN [r IN relationships(p) | r.operation] AS operations
 """
 
 CYPHER_IS_REACHABLE = """
 MATCH p = shortestPath((s1:State {id: $from_state})-[:NEXT*..20]->(s2:State {id: $target_state}))
+WHERE NOT s1:ArchivedVersion AND NOT s2:ArchivedVersion
 RETURN count(p) > 0 AS reachable
 """
 
 CYPHER_CONFLICTING_TRANSITIONS = """
 MATCH (t1:Transition)-[:CONFLICTS_WITH]->(t2:Transition)
-WHERE t1.operation = $operation_id OR t1.id = $operation_id OR t1.path_template = $operation_id
+WHERE NOT t1:ArchivedVersion AND NOT t2:ArchivedVersion
+  AND (t1.operation = $operation_id OR t1.id = $operation_id OR t1.path_template = $operation_id)
 RETURN t2.operation AS operation, t2.id AS transition_id
 """
 
