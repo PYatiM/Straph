@@ -21,6 +21,7 @@ from services.detector.collision import (
 
 COLLISION_LUA_SCRIPT = """
 local key = KEYS[1]
+local idemp_key = KEYS[2]
 local current_ts = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
 local member = ARGV[3]
@@ -30,6 +31,14 @@ local sub = ARGV[6]
 local is_one_shot = ARGV[7]
 local conflicts_csv = ARGV[8]
 local ttl_ms = tonumber(ARGV[9])
+local idemp_member = ARGV[10]
+
+-- 0. Idempotency key filter: suppress benign retries / double-clicks on identical op
+if idemp_member ~= nil and idemp_member ~= '' then
+    if redis.call('SISMEMBER', idemp_key, idemp_member) == 1 then
+        return nil
+    end
+end
 
 local min_score = current_ts - window_ms
 local max_score = current_ts + window_ms
@@ -77,9 +86,13 @@ if cross_identity_result ~= nil then
     return cross_identity_result
 end
 
--- 4. No conflict: atomically record current event and refresh TTL
+-- 4. No conflict: atomically record current event (and idempotency key if present) with TTL
 redis.call('ZADD', key, current_ts, member)
 redis.call('PEXPIRE', key, ttl_ms)
+if idemp_member ~= nil and idemp_member ~= '' then
+    redis.call('SADD', idemp_key, idemp_member)
+    redis.call('PEXPIRE', idemp_key, ttl_ms)
+end
 return nil
 """
 
@@ -120,6 +133,10 @@ class RedisCollisionEngine:
     def _collision_key(resource_type: str, resource_id: str) -> str:
         return f"straph:collision:{resource_type}:{resource_id}"
 
+    @staticmethod
+    def _idempotency_key(resource_type: str, resource_id: str) -> str:
+        return f"straph:idemp:{resource_type}:{resource_id}"
+
     def check_collision(self, event: dict[str, Any]) -> CollisionResult | None:
         """Atomically evaluate and record ``event`` in the Redis sliding window."""
         res_type = event.get("resource_type")
@@ -133,15 +150,21 @@ class RedisCollisionEngine:
         subj = event.get("subject", {})
         sub = str(subj.get("sub") or subj.get("identity") or "") if isinstance(subj, dict) else ""
 
+        raw_idem = event.get("idempotency_key")
+        idemp_member = (
+            f"{raw_idem.strip()}|{op}" if isinstance(raw_idem, str) and raw_idem.strip() else ""
+        )
+
         is_one_shot = "1" if (event.get("one_shot") is True or op in self._one_shot_ops) else "0"
         conflicts_csv = ",".join(sorted(self._conflicts_map.get(op, ())))
         ttl_ms = max(self.window_ms * 2, 1000)
 
         key = self._collision_key(str(res_type), str(res_id))
+        idemp_key = self._idempotency_key(str(res_type), str(res_id))
         member = f"{event_id}:{op}:{sub}"
 
         raw_result = self._script(
-            keys=[key],
+            keys=[key, idemp_key],
             args=[
                 ts_ms,
                 self.window_ms,
@@ -152,6 +175,7 @@ class RedisCollisionEngine:
                 is_one_shot,
                 conflicts_csv,
                 ttl_ms,
+                idemp_member,
             ],
         )
 
