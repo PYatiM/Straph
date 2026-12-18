@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Dependencies layer
-RUN pip install --no-cache-dir confluent-kafka jsonschema pydantic
+RUN pip install --no-cache-dir confluent-kafka jsonschema pydantic pydantic-settings
 
 # Application source code
 COPY contracts/ contracts/

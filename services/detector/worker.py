@@ -95,12 +95,21 @@ async def run_kafka_worker(
     alerts_db_path: str | None = None,
 ) -> None:
     """Consume API events from Kafka and persist emitted alerts to SQLite."""
+    from services.gateway.bootstrap_topics import bootstrap_topics
     from services.gateway.consumer import AsyncKafkaConsumer
 
     servers = bootstrap_servers or os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     topic = events_topic or os.getenv("EVENTS_TOPIC", "api.events")
     group = group_id or os.getenv("KAFKA_GROUP_ID", "straph-detector")
     db_path = alerts_db_path or os.getenv("ALERTS_DB_PATH", "/data/alerts.db")
+
+    try:
+        bootstrap_topics(bootstrap_servers=servers)
+    except Exception:
+        log.warning(
+            "Kafka topic bootstrap skipped or failed; continuing with consumer startup",
+            exc_info=True,
+        )
 
     alert_store = SQLiteAlertStore(db_path)
     worker = DetectorWorker(alert_store=alert_store)

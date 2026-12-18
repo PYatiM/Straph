@@ -144,11 +144,25 @@ class AlertScoringService:
 if __name__ == "__main__":
     import os
     import time
+    from pathlib import Path
 
     logging.basicConfig(level=logging.INFO)
     db_path = os.getenv("ALERTS_DB_PATH", ":memory:")
+    model_path = os.getenv("RANKER_MODEL_PATH", "").strip()
+    ranker_model: GBDTRanker | None = None
+    if model_path and Path(model_path).is_file():
+        try:
+            ranker_model = GBDTRanker.from_file(model_path)
+            log.info("Loaded GBDTRanker model from %s", model_path)
+        except Exception:
+            log.warning(
+                "Failed to load GBDTRanker from %s; falling back to RuleSeverityScorer",
+                model_path,
+                exc_info=True,
+            )
+
     alert_store = SQLiteAlertStore(db_path)
-    ranker_svc = AlertScoringService(alert_store=alert_store)
+    ranker_svc = AlertScoringService(ranker=ranker_model, alert_store=alert_store)
     log.info("AlertScoringService started listening on SQLite alert store %s", db_path)
 
     try:
@@ -159,3 +173,5 @@ if __name__ == "__main__":
             time.sleep(1)
     except KeyboardInterrupt:
         log.info("Shutting down AlertScoringService.")
+    finally:
+        alert_store.close()

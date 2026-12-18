@@ -87,13 +87,28 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      - kafka
-      - redis
-      - target-app
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      target-app:
+        condition: service_healthy
     environment:
       TARGET_APP_URL: http://target-app:8001
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       REDIS_URL: redis://redis:6379/0
+      USE_KAFKA: "true"
+      USE_REDIS: "true"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
 
   dashboard:
@@ -106,6 +121,16 @@ services:
       ALERTS_DB_PATH: /data/alerts.db
     volumes:
       - alerts-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   detector:
@@ -113,8 +138,10 @@ services:
       context: .
       dockerfile: services/detector/Dockerfile
     depends_on:
-      - kafka
-      - redis
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       EVENTS_TOPIC: api.events
@@ -129,7 +156,8 @@ services:
       context: .
       dockerfile: services/ranker/Dockerfile
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       ALERTS_DB_PATH: /data/alerts.db
