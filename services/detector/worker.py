@@ -12,6 +12,7 @@ from services.detector.alerts import AlertBuilder
 from services.detector.classifier import ClassificationResult, classify, normalize_op_template
 from services.detector.dedup import EventDeduplicator
 from services.detector.redis_collision import RedisCollisionEngine
+from services.detector.router import WorkflowModelRouter
 from services.detector.store import InMemoryInstanceStore
 from services.detector.tables import ModelTables, load_tables
 
@@ -55,6 +56,7 @@ class DetectorWorker:
         enable_collision_detection: bool = False,
         collision_engine: RedisCollisionEngine | None = None,
         collision_window_ms: int = 100,
+        router: WorkflowModelRouter | None = None,
     ) -> None:
         if model_dict is None:
             with open(CHECKOUT_MODEL_PATH, "r", encoding="utf-8") as f:
@@ -63,6 +65,7 @@ class DetectorWorker:
         self.model_dict = model_dict
         self.tables: ModelTables = load_tables(model_dict)
         self.model_version: str = self.tables.model_version
+        self.router: WorkflowModelRouter | None = router
         self.instance_store: InMemoryInstanceStore = instance_store or InMemoryInstanceStore()
         self.dedup: EventDeduplicator = deduplicator or EventDeduplicator()
         self.alert_store: SQLiteAlertStore = alert_store or SQLiteAlertStore(":memory:")
@@ -95,14 +98,44 @@ class DetectorWorker:
         if not res_type or not res_id:
             return None
 
+        # 2. Resolve workflow model tables (via router if configured)
+        active_tables: ModelTables | None = (
+            self.router.get_tables(str(res_type)) if self.router is not None else self.tables
+        )
+
         caller_sub = str(event_dict.get("subject", {}).get("sub", "anonymous"))
         caller_role = str(event_dict.get("subject", {}).get("role", "customer"))
         owner = caller_sub if caller_role == "customer" else "anonymous"
 
+        if active_tables is None:
+            # Unknown resource_type -> route directly to Rule R4 (UNMODELED)
+            instance = self.instance_store.get_or_create(
+                resource_type=str(res_type),
+                resource_id=str(res_id),
+                initial_state="START",
+                owner_subject=owner,
+            )
+            unmodeled_result = ClassificationResult(
+                is_violation=True,
+                label="UNMODELED",
+                rule="R4",
+                severity="attempted",
+            )
+            alert = self.alert_builder.build_alert(
+                instance=instance,
+                event=event_dict,
+                classification=unmodeled_result,
+                model_version=self.model_version,
+            )
+            self.alert_store.save_alert(alert)
+            return alert
+
+        active_model_version = active_tables.model_version
+
         instance = self.instance_store.get_or_create(
             resource_type=str(res_type),
             resource_id=str(res_id),
-            initial_state=self.tables.initial_state,
+            initial_state=active_tables.initial_state,
             owner_subject=owner,
         )
 
@@ -133,14 +166,14 @@ class DetectorWorker:
                     instance=instance,
                     event=event_dict,
                     classification=collision_classification,
-                    model_version=self.model_version,
+                    model_version=active_model_version,
                     collision_details=collision_details,
                 )
                 self.alert_store.save_alert(alert)
                 return alert
 
         # 3. Classify event
-        result = classify(instance, event_dict, self.tables)
+        result = classify(instance, event_dict, active_tables)
         self.instance_store.update(instance)
 
         # 4. If violation, build and persist alert
@@ -149,7 +182,7 @@ class DetectorWorker:
                 instance=instance,
                 event=event_dict,
                 classification=result,
-                model_version=self.model_version,
+                model_version=active_model_version,
             )
             self.alert_store.save_alert(alert)
             return alert
